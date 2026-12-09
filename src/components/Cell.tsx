@@ -73,15 +73,28 @@ function CellComponent({
     [disabled, index, onAction],
   );
 
-  const handlePointerUp = useCallback(() => {
-    if (disabled) return;
-    clearHold();
-    if (holdFired.current) {
-      holdFired.current = false;
-      return;
-    }
-    onAction(index, flagMode ? 'flag' : 'reveal');
-  }, [clearHold, disabled, flagMode, index, onAction]);
+  const handlePointerUp = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      if (disabled || event.button === 2) return;
+      clearHold();
+      if (holdFired.current) {
+        holdFired.current = false;
+        return;
+      }
+      onAction(index, flagMode ? 'flag' : 'reveal');
+    },
+    [clearHold, disabled, flagMode, index, onAction],
+  );
+
+  const handleContextMenu = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.preventDefault();
+      if (disabled) return;
+      clearHold();
+      onAction(index, 'flag');
+    },
+    [clearHold, disabled, index, onAction],
+  );
 
   const isDetectedMine = cell.revealed && cell.mine;
   const isWrongFlag = status === 'lost' && cell.flagged && !cell.mine;
@@ -96,6 +109,7 @@ function CellComponent({
   const classes = [
     'cell',
     modifier,
+    isDetectedMine && status === 'lost' ? 'cell--mine-flash' : '',
     cell.exploded ? 'cell--exploded' : '',
     isWrongFlag ? 'cell--wrongflag' : '',
     flagMode && !cell.revealed ? 'cell--flag-mode' : '',
@@ -114,7 +128,7 @@ function CellComponent({
       onPointerUp={handlePointerUp}
       onPointerCancel={clearHold}
       onPointerLeave={clearHold}
-      onContextMenu={(event) => event.preventDefault()}
+      onContextMenu={handleContextMenu}
       onDragStart={(event) => event.preventDefault()}
     >
       <span className="cell__face">

@@ -9,6 +9,7 @@ interface ResultOverlayProps {
   best: number | null;
   isNewBest: boolean;
   onPlayAgain: () => void;
+  onInspectBoard?: () => void;
   onDashboard: () => void;
 }
 
@@ -19,10 +20,16 @@ export function ResultOverlay({
   best,
   isNewBest,
   onPlayAgain,
+  onInspectBoard,
   onDashboard,
 }: ResultOverlayProps) {
   return (
-    <div className="overlay" role="dialog" aria-modal="true" aria-label={won ? 'Mission completed' : 'Mission failed'}>
+    <div
+      className="overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={won ? 'Mission completed' : 'Mission failed'}
+    >
       <div className="overlay__scrim" />
       <div className={`panel panel--result ${won ? 'panel--win' : 'panel--lose'}`}>
         <span className="panel__stamp">{won ? 'CLEARED' : 'DETONATED'}</span>
@@ -31,8 +38,8 @@ export function ResultOverlay({
         </h2>
         <p className="panel__text">
           {won
-            ? 'Sector swept clean. Every safe tile recovered. Outstanding work, specialist.'
-            : 'You stepped on a live landmine. The sector stays hot - regroup and try again.'}
+            ? 'Sector swept clean. Every safe tile recovered and the corridor is open for advancing units.'
+            : 'Live ordnance detonated under your sweep. Regroup at forward command and deploy again.'}
         </p>
 
         <dl className="report">
@@ -64,6 +71,11 @@ export function ResultOverlay({
           <button type="button" className="btn btn--primary" onClick={onPlayAgain}>
             PLAY AGAIN
           </button>
+          {!won && onInspectBoard ? (
+            <button type="button" className="btn btn--ghost" onClick={onInspectBoard}>
+              INSPECT FIELD
+            </button>
+          ) : null}
           <button type="button" className="btn btn--ghost" onClick={onDashboard}>
             DASHBOARD
           </button>

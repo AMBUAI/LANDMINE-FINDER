@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  loadMutedPref,
+  playDetonationSound,
+  playFlagSound,
+  playSweepSound,
+  playVictorySound,
+  saveMutedPref,
+} from '../audio/fieldAudio';
+import {
   createBoard,
   isActionable,
   remainingMines,
@@ -19,11 +27,20 @@ import { Board } from './Board';
 import type { CellAction } from './Cell';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ResultOverlay } from './ResultOverlay';
-import { FlagGlyph, MineGlyph } from './icons';
+import {
+  FlagGlyph,
+  FullscreenEnterGlyph,
+  FullscreenExitGlyph,
+  MineGlyph,
+  SoundOffGlyph,
+  SoundOnGlyph,
+} from './icons';
 
 interface GameScreenProps {
   difficulty: DifficultyKey;
   initialFlagMode: boolean;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
   onExit: () => void;
   onBestUpdated: () => void;
 }
@@ -47,9 +64,13 @@ function vibrate(pattern: number | number[]): void {
   }
 }
 
+const MINE_FLASH_DELAY_MS = 2000;
+
 export function GameScreen({
   difficulty,
   initialFlagMode,
+  isFullscreen,
+  onToggleFullscreen,
   onExit,
   onBestUpdated,
 }: GameScreenProps) {
@@ -57,13 +78,13 @@ export function GameScreen({
 
   const [board, setBoard] = useState<BoardState>(() => createBoard(config));
   const [flagMode, setFlagMode] = useState(initialFlagMode);
+  const [muted, setMuted] = useState<boolean>(() => loadMutedPref());
   const [seconds, setSeconds] = useState(0);
   const [best, setBest] = useState<number | null>(() => loadBest(difficulty));
   const [isNewBest, setIsNewBest] = useState(false);
+  const [showResult, setShowResult] = useState(false);
   const [pending, setPending] = useState<PendingAction | null>(null);
 
-  // The board lives in a ref as well so rapid taps always build on the latest
-  // state, while the engine call itself stays outside React's render cycle.
   const boardRef = useRef(board);
   const scoredRef = useRef(false);
 
@@ -74,22 +95,37 @@ export function GameScreen({
     setBoard(fresh);
     setSeconds(0);
     setIsNewBest(false);
+    setShowResult(false);
     setPending(null);
     setBest(loadBest(difficulty));
   }, [config, difficulty]);
 
-  const handleAction = useCallback((index: number, action: CellAction) => {
-    const previous = boardRef.current;
-    if (!isActionable(previous)) return;
+  const handleAction = useCallback(
+    (index: number, action: CellAction) => {
+      const previous = boardRef.current;
+      if (!isActionable(previous)) return;
 
-    const next = action === 'flag'
-      ? toggleFlag(previous, index)
-      : revealTile(previous, index);
+      const next =
+        action === 'flag'
+          ? toggleFlag(previous, index)
+          : revealTile(previous, index);
 
-    if (next === previous) return;
-    boardRef.current = next;
-    setBoard(next);
-  }, []);
+      if (next === previous) return;
+      boardRef.current = next;
+      setBoard(next);
+
+      if (action === 'flag') {
+        playFlagSound(muted, next.cells[index].flagged);
+      } else if (next.status === 'lost') {
+        playDetonationSound(muted);
+      } else if (next.status === 'won') {
+        playVictorySound(muted);
+      } else {
+        playSweepSound(muted);
+      }
+    },
+    [muted],
+  );
 
   // Mission clock - runs only while the sweep is live.
   useEffect(() => {
@@ -108,8 +144,21 @@ export function GameScreen({
     if (improved) onBestUpdated();
   }, [board.status, difficulty, seconds, onBestUpdated]);
 
+  // On defeat, let all mines flash visibly on the field before opening the report.
   useEffect(() => {
-    if (board.status === 'lost') vibrate(120);
+    if (board.status === 'won') {
+      setShowResult(true);
+      return undefined;
+    }
+    if (board.status === 'lost') {
+      vibrate(120);
+      const timer = window.setTimeout(() => {
+        setShowResult(true);
+      }, MINE_FLASH_DELAY_MS);
+      return () => window.clearTimeout(timer);
+    }
+    setShowResult(false);
+    return undefined;
   }, [board.status]);
 
   const toggleFlagMode = useCallback(() => {
@@ -119,6 +168,30 @@ export function GameScreen({
       return next;
     });
   }, []);
+
+  const toggleMute = useCallback(() => {
+    setMuted((value) => {
+      const next = !value;
+      saveMutedPref(next);
+      return next;
+    });
+  }, []);
+
+  // Desktop keyboard shortcut: F toggles Flag Mode, Escape closes confirmation.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+        return;
+      }
+      if (event.key === 'f' || event.key === 'F') {
+        toggleFlagMode();
+      } else if (event.key === 'Escape' && pending !== null) {
+        setPending(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pending, toggleFlagMode]);
 
   const hasProgress =
     isActionable(board) && (board.revealedCount > 0 || board.flagsUsed > 0);
@@ -139,9 +212,10 @@ export function GameScreen({
   );
 
   const finished = board.status === 'won' || board.status === 'lost';
-  const cleared = safeTileCount(board) > 0
-    ? Math.round((board.revealedCount / safeTileCount(board)) * 100)
-    : 0;
+  const cleared =
+    safeTileCount(board) > 0
+      ? Math.round((board.revealedCount / safeTileCount(board)) * 100)
+      : 0;
 
   return (
     <main className="game">
@@ -155,9 +229,27 @@ export function GameScreen({
           >
             ◀ DASHBOARD
           </button>
+
           <span className={`hud__status hud__status--${board.status}`}>
             {STATUS_TEXT[board.status]}
           </span>
+
+          <button
+            type="button"
+            className="hud__chip"
+            onClick={onToggleFullscreen}
+            aria-pressed={isFullscreen}
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+          >
+            {isFullscreen ? (
+              <FullscreenExitGlyph className="hud__chip-icon" />
+            ) : (
+              <FullscreenEnterGlyph className="hud__chip-icon" />
+            )}
+            <span className="hud__chip-text">
+              {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+            </span>
+          </button>
         </div>
 
         <div className="hud__row hud__row--stats">
@@ -190,24 +282,68 @@ export function GameScreen({
       <Board board={displayBoard} flagMode={flagMode} onAction={handleAction} />
 
       <footer className="controls">
-        <button
-          type="button"
-          className={`btn btn--flag ${flagMode ? 'is-active' : ''}`}
-          onClick={toggleFlagMode}
-          aria-pressed={flagMode}
-        >
-          <FlagGlyph className="glyph glyph--flag-sm" />
-          {flagMode ? 'FLAG MODE: ON' : 'FLAG MODE: OFF'}
-        </button>
-        <button type="button" className="btn btn--ghost" onClick={requestRestart}>
-          RESTART
-        </button>
-        <span className="controls__hint">
-          {flagMode ? 'Tap a tile to flag it' : 'Tap to sweep · Hold to flag'}
-        </span>
+        {board.status === 'lost' ? (
+          <>
+            <button type="button" className="btn btn--primary" onClick={startNewGame}>
+              PLAY AGAIN
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => setShowResult(true)}
+            >
+              VIEW REPORT
+            </button>
+            <button type="button" className="btn btn--ghost" onClick={onExit}>
+              DASHBOARD
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className={`btn btn--flag ${flagMode ? 'is-active' : ''}`}
+              onClick={toggleFlagMode}
+              aria-pressed={flagMode}
+            >
+              <FlagGlyph className="glyph glyph--flag-sm" />
+              {flagMode ? 'FLAG MODE: ON' : 'FLAG MODE: OFF'}
+            </button>
+
+            <button
+              type="button"
+              className="btn btn--ghost btn--icon"
+              onClick={toggleMute}
+              aria-pressed={muted}
+              aria-label={muted ? 'Unmute field audio' : 'Mute field audio'}
+            >
+              {muted ? (
+                <SoundOffGlyph className="btn__icon" />
+              ) : (
+                <SoundOnGlyph className="btn__icon" />
+              )}
+              <span className="btn__label-sm">{muted ? 'MUTED' : 'AUDIO'}</span>
+            </button>
+
+            <button type="button" className="btn btn--ghost" onClick={requestRestart}>
+              RESTART
+            </button>
+          </>
+        )}
+
+        <div className="controls__foot">
+          <span className="controls__hint">
+            {board.status === 'lost'
+              ? 'Flashing icons mark where every landmine was buried'
+              : flagMode
+                ? 'Tap or click a tile to plant a flag'
+                : 'Tap/click to sweep · Right-click or hold to flag'}
+          </span>
+          <span className="controls__credit">Developed by PRAKALP STUDIOS</span>
+        </div>
       </footer>
 
-      {finished ? (
+      {finished && showResult ? (
         <ResultOverlay
           won={board.status === 'won'}
           config={config}
@@ -215,6 +351,7 @@ export function GameScreen({
           best={best}
           isNewBest={isNewBest}
           onPlayAgain={startNewGame}
+          onInspectBoard={board.status === 'lost' ? () => setShowResult(false) : undefined}
           onDashboard={onExit}
         />
       ) : null}

@@ -13,16 +13,3 @@ createRoot(container).render(
     <App />
   </StrictMode>,
 );
-
-// The native Capacitor app ships the same web bundle, but only browsers served
-// over HTTP(S) should register a PWA service worker.
-if (
-  import.meta.env.PROD &&
-  window.isSecureContext &&
-  /^https?:$/.test(window.location.protocol) &&
-  'serviceWorker' in navigator
-) {
-  window.addEventListener('load', () => {
-    void navigator.serviceWorker.register('./service-worker.js');
-  });
-}

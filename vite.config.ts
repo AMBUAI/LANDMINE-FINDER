@@ -5,6 +5,10 @@ export default defineConfig({
   // Relative base so the bundle works when loaded from the Android WebView (file://).
   base: './',
   plugins: [react()],
+  server: {
+    host: '0.0.0.0',
+    port: 3000,
+  },
   build: {
     target: 'es2019',
     outDir: 'dist',
